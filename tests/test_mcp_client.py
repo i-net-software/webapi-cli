@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
+import time
 
 import httpx
 import pytest
@@ -185,3 +187,68 @@ def test_empty_tools_list():
 
     client = _make_client(handle)
     assert client.list_tools() == []
+
+
+def test_disk_cache_isolates_credentials_and_servers(tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
+    calls = []
+
+    def post(url, *, json, headers, timeout):
+        calls.append((url, headers.get("Authorization")))
+        return _rpc_success(json["id"], {"tools": [{"name": f"tool_{len(calls)}"}]})
+
+    monkeypatch.setattr(httpx, "post", post)
+    identities = [
+        ("https://example.com", "token-a"),
+        ("https://example.com", "token-b"),
+        ("https://example.com", None),
+        ("https://other.example.com", "token-a"),
+    ]
+    for index, (server, token) in enumerate(identities, start=1):
+        client = McpClient(server, token)
+        assert client.list_tools_cached() is None
+        expected = [{"name": f"tool_{index}"}]
+        assert client.list_tools() == expected
+        # A new process using the same credentials can reuse the disk cache.
+        other = McpClient(server, token)
+        assert other.list_tools_cached() == expected
+        assert other.list_tools() == expected
+    assert len(calls) == len(identities)
+    for path in (tmp_path / "webapi-cli").iterdir():
+        assert "token-a" not in path.name + path.read_text()
+        assert "token-b" not in path.name + path.read_text()
+        assert path.stat().st_mode & 0o777 == 0o600
+
+
+def test_legacy_url_only_cache_is_ignored(tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
+    server = "https://example.com"
+    cache_dir = tmp_path / "webapi-cli"
+    cache_dir.mkdir()
+    old_hash = hashlib.sha256(server.encode()).hexdigest()[:16]
+    (cache_dir / f"tools_{old_hash}.json").write_text(json.dumps({
+        "cached_at": time.time(), "tools": [{"name": "other_users_tool"}],
+    }))
+    for token in ("token-a", "token-b", None):
+        assert McpClient(server, token).list_tools_cached() is None
+
+
+def test_disk_cache_refresh_and_expiry(tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
+    now = time.time()
+    monkeypatch.setattr(time, "time", lambda: now)
+    calls = []
+
+    def post(url, *, json, headers, timeout):
+        calls.append(url)
+        return _rpc_success(json["id"], {"tools": [{"name": f"tool_{len(calls)}"}]})
+
+    monkeypatch.setattr(httpx, "post", post)
+    client = McpClient("https://example.com", "token-a")
+    assert client.list_tools() == [{"name": "tool_1"}]
+    other = McpClient("https://example.com", "token-a")
+    assert other.list_tools(refresh=True) == [{"name": "tool_2"}]
+    assert client.list_tools_cached() == [{"name": "tool_2"}]
+    now += 301
+    assert client.list_tools_cached() is None
+    assert McpClient("https://example.com", "token-a").list_tools() == [{"name": "tool_3"}]

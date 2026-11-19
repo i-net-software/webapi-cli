@@ -28,9 +28,12 @@ def _cache_dir() -> Path:
     return Path.home() / ".cache" / "webapi-cli"
 
 
-def _cache_path(server_url: str) -> Path:
-    h = hashlib.sha256(server_url.encode()).hexdigest()[:16]
-    return _cache_dir() / f"tools_{h}.json"
+def _cache_path(server_url: str, bearer_token: str | None = None) -> Path:
+    # Tool visibility depends on credentials. Never reuse the old URL-only cache
+    # or persist the token itself in the filename or cache contents.
+    identity = json.dumps([server_url, bearer_token or None])
+    h = hashlib.sha256(identity.encode()).hexdigest()
+    return _cache_dir() / f"tools_v2_{h}.json"
 
 
 class McpError(Exception):
@@ -95,7 +98,8 @@ class McpClient:
     def list_tools(self, refresh: bool = False) -> list[dict[str, Any]]:
         """List all available MCP tools.
 
-        Results are cached in memory and on disk (TTL: 5 min).  Pass
+        Results are cached in memory and on disk per server and credentials
+        (TTL: 5 min). Pass
         ``refresh=True`` to bypass both caches and force a fresh fetch.
 
         Args:
@@ -110,7 +114,7 @@ class McpClient:
 
         # Check file cache (unless refresh or using mock transport)
         if not refresh and self._transport is None:
-            cached = _load_cache(self.base_url)
+            cached = _load_cache(self.base_url, self.bearer_token)
             if cached is not None:
                 self._tools_cache = cached
                 return self._tools_cache
@@ -119,12 +123,12 @@ class McpClient:
         result = self._rpc("tools/list")
         self._tools_cache = result.get("tools", [])
         if self._transport is None:
-            _save_cache(self.base_url, self._tools_cache)
+            _save_cache(self.base_url, self._tools_cache, self.bearer_token)
         return self._tools_cache
 
     def list_tools_cached(self) -> list[dict[str, Any]] | None:
         """Return tools from the on-disk cache (no network), or None if stale/missing."""
-        return _load_cache(self.base_url)
+        return _load_cache(self.base_url, self.bearer_token)
 
     def call_tool(self, name: str, arguments: dict[str, Any] | None = None) -> dict[str, Any]:
         """Invoke a named MCP tool.
@@ -249,9 +253,9 @@ class McpClient:
 # File-based tool cache
 # ------------------------------------------------------------------
 
-def _load_cache(server_url: str) -> list[dict[str, Any]] | None:
+def _load_cache(server_url: str, bearer_token: str | None = None) -> list[dict[str, Any]] | None:
     """Load tools from the on-disk cache if still fresh. Returns None if stale."""
-    path = _cache_path(server_url)
+    path = _cache_path(server_url, bearer_token)
     if not path.exists():
         return None
     try:
@@ -263,9 +267,9 @@ def _load_cache(server_url: str) -> list[dict[str, Any]] | None:
     return data.get("tools")
 
 
-def _save_cache(server_url: str, tools: list[dict[str, Any]]) -> None:
+def _save_cache(server_url: str, tools: list[dict[str, Any]], bearer_token: str | None = None) -> None:
     """Persist the tools list to the on-disk cache."""
-    path = _cache_path(server_url)
+    path = _cache_path(server_url, bearer_token)
     _cache_dir().mkdir(parents=True, exist_ok=True)
     payload = {"cached_at": time.time(), "tools": tools}
     tmp = path.with_suffix(path.suffix + ".tmp")
