@@ -241,3 +241,7 @@ Remove it:
 ```bash
 uv tool uninstall webapi-cli
 ```
+
+## License
+
+Licensed under the [Apache License 2.0](LICENSE). Report security vulnerabilities as described in the [security policy](https://github.com/i-net-software/.github/blob/main/SECURITY.md).
