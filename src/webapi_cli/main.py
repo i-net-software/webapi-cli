@@ -11,7 +11,10 @@ at ``/mcp``.  Typical workflow::
 from __future__ import annotations
 
 import json
+import sys
+from pathlib import Path
 from typing import Annotated, Optional
+from urllib.parse import unquote
 
 import typer
 
@@ -25,6 +28,9 @@ from .formatters import format_tool_list
 from .formatters import format_tool_result
 from .mcp_client import McpClient
 from .mcp_client import McpError
+from .rest_client import RestClient
+from .rest_client import RestError
+from .rest_client import attachment_description
 
 app = typer.Typer(
     name="webapi",
@@ -376,6 +382,123 @@ def call(
 
     if result.get("isError"):
         _describe_tool_after_close(cfg, server, tool, pretty_print, profile)
+
+
+# ------------------------------------------------------------------
+# download / upload (plain REST, for binary files and multipart)
+# ------------------------------------------------------------------
+
+def _make_rest_client(cfg: Config, server: str | None = None, profile: str | None = None) -> RestClient:
+    prof = cfg.get(profile)
+    assert prof is not None
+    url = server or prof.server_url
+    if not url:
+        typer.echo("No server URL configured.", err=True)
+        raise typer.Exit(1)
+    return RestClient(url, prof.bearer_token)
+
+
+@app.command()
+def download(
+    path: Annotated[
+        str,
+        typer.Argument(help="Web API path, e.g. an attachment URL such as Attachments/ticket/123/456/image.png."),
+    ],
+    output: Annotated[
+        Optional[Path],
+        typer.Option("--output", "-o", help="Target file; '-' writes to stdout. Default: the last path segment."),
+    ] = None,
+    force: Annotated[bool, typer.Option("--force", help="Overwrite an existing file.")] = False,
+    server: ServerURL = None,
+    profile: ProfileOpt = None,
+) -> None:
+    """Download a Web API resource byte for byte (binary-safe, unlike 'call')."""
+    cfg = _get_config(profile)
+    client = _make_rest_client(cfg, server, profile)
+    try:
+        result = client.download(path)
+    except (RestError, ValueError) as exc:
+        typer.echo(f"Download failed: {exc}", err=True)
+        raise typer.Exit(1)
+
+    if output is not None and str(output) == "-":
+        sys.stdout.buffer.write(result.content)
+        sys.stdout.buffer.flush()
+        return
+    target = output or Path(unquote(path.rstrip("/").rsplit("/", 1)[-1]) or "download")
+    if target.exists() and not force:
+        typer.echo(f"{target} exists. Pass --force to overwrite it.", err=True)
+        raise typer.Exit(1)
+    target.write_bytes(result.content)
+    typer.echo(f"Saved {len(result.content)} bytes ({result.content_type or 'unknown type'}) to {target}", err=True)
+
+
+@app.command()
+def upload(
+    path: Annotated[str, typer.Argument(help="Web API path, e.g. ticket/123/apply.")],
+    json_data: Annotated[
+        Optional[str],
+        typer.Option("--json", "-j", help="JSON request data, sent as the multipart part 'json'."),
+    ] = None,
+    attach: Annotated[
+        Optional[list[Path]],
+        typer.Option(
+            "--attach", "-a",
+            help="File for a ticket action; sent as part attachment0, attachment1, ... and listed in the "
+                 "JSON 'attachments' array. Repeatable.",
+        ),
+    ] = None,
+    file: Annotated[
+        Optional[list[str]],
+        typer.Option("--file", "-f", help="Raw file part as NAME=PATH. Repeatable."),
+    ] = None,
+    method: Annotated[str, typer.Option("--method", help="HTTP method.")] = "POST",
+    pretty_print: _pretty_opt = False,
+    server: ServerURL = None,
+    profile: ProfileOpt = None,
+) -> None:
+    """Send a multipart request with JSON data and files (e.g. attachments for a ticket action)."""
+    data = None
+    if json_data:
+        try:
+            data = json.loads(json_data)
+        except json.JSONDecodeError as exc:
+            typer.echo(f"Invalid JSON in --json: {exc}", err=True)
+            raise typer.Exit(1)
+
+    parts: list[tuple[str, Path]] = []
+    for index, item in enumerate(attach or []):
+        if not item.is_file():
+            typer.echo(f"File not found: {item}", err=True)
+            raise typer.Exit(1)
+        if data is None:
+            data = {}
+        if not isinstance(data, dict):
+            typer.echo("--attach needs --json to be a JSON object.", err=True)
+            raise typer.Exit(1)
+        data.setdefault("attachments", []).append(attachment_description(item))
+        parts.append((f"attachment{index}", item))
+    for item in file or []:
+        name, sep, location = item.partition("=")
+        if not sep or not name or not Path(location).is_file():
+            typer.echo(f"--file needs NAME=PATH with an existing file: {item}", err=True)
+            raise typer.Exit(1)
+        parts.append((name, Path(location)))
+
+    cfg = _get_config(profile)
+    client = _make_rest_client(cfg, server, profile)
+    try:
+        response = client.upload(path, data, parts, method=method.upper())
+    except (RestError, ValueError) as exc:
+        typer.echo(f"Upload failed: {exc}", err=True)
+        raise typer.Exit(1)
+
+    try:
+        body = response.json()
+    except ValueError:
+        typer.echo(response.text)
+        return
+    typer.echo(json.dumps(body, indent=2 if pretty_print else None, ensure_ascii=False))
 
 
 # ------------------------------------------------------------------

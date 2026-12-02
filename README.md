@@ -139,6 +139,20 @@ webapi call --pretty-print TOOL_NAME --params '{"id":"123"}' | jq .
 
 Replace `TOOL_NAME` and the example parameters with values from your server's tool list and schema.
 
+### Download and upload files
+
+`call` returns response bodies as text and cannot send files. For binary content and multipart requests, use the REST commands. Paths are relative to `/api`; attachment URLs work as the server reports them.
+
+```bash
+# Save a resource byte for byte (-o - writes to stdout)
+webapi download Attachments/ticket/123/456/image.png -o image.png
+
+# Multipart request: JSON request data in the part "json", files in further parts
+webapi upload ticket/123/apply --json '{"actionId":"ACTION_ID","text":"See attachment."}' --attach report.pdf
+```
+
+`--attach` sends each file as `attachment0`, `attachment1`, … and lists it in the JSON `attachments` array, as ticket actions expect. Use `--file NAME=PATH` for other part names and `--method` for methods other than `POST`. Both commands accept `--server` and `--profile`.
+
 ### Manage server profiles
 
 Profiles let you save connections for development, test, and production servers.

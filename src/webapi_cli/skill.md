@@ -47,6 +47,8 @@ From a local checkout, run `uv tool install .` in the repository root.
 | `webapi discover` | List all available WebAPI tools |
 | `webapi describe <tool>` | Show tool description and parameter schema |
 | `webapi call <tool>` | Invoke a WebAPI endpoint |
+| `webapi download <path>` | Download a resource byte for byte (binary attachments) |
+| `webapi upload <path>` | Multipart request with JSON and files (attachments for ticket actions) |
 | `webapi profiles` | Manage server profiles (dev/staging/prod) |
 | `webapi whoami` | Show current profile and server info |
 
@@ -67,6 +69,14 @@ webapi call cowork__teams__team__channels__channel__messages__post \
   --params '{"team":"myteam","channel":"general"}' \
   --body '{"text":"Hello world"}'
 ```
+
+### Binary files and uploads
+`call` returns bodies as text and cannot send files. Use the REST commands instead:
+```bash
+webapi download Attachments/ticket/123/456/image.png -o image.png
+webapi upload ticket/123/apply --json '{"actionId":"<id>","text":"See attachment."}' --attach report.pdf
+```
+Writing to a ticket is visible to others: confirm the ticket, action and files with the user first.
 
 ### Raw output for piping
 ```bash
