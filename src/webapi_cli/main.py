@@ -599,7 +599,8 @@ def skill() -> None:
     from pathlib import Path
     skill_path = Path(__file__).resolve().parent / "skill.md"
     if skill_path.exists():
-        console.print(skill_path.read_text(encoding="utf-8"))
+        # Plain output: rich would wrap long lines and break the code examples.
+        typer.echo(skill_path.read_text(encoding="utf-8"), nl=False)
     else:
         typer.echo("skill.md not found.", err=True)
         raise typer.Exit(1)

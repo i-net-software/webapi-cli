@@ -4,14 +4,41 @@
 
 The `webapi` CLI tool connects to i-net product servers from version 26.10 through the shared WebAPI Core MCP endpoint. It discovers the API operations and schemas available to your account, then lets you inspect and invoke them from the command line.
 
-## Installation
+## Install and update
 
-Install from GitHub with `uv`:
+If `webapi` is missing, install `uv` first:
+
+```bash
+# macOS or Linux
+curl -LsSf https://astral.sh/uv/install.sh | sh
+# macOS with Homebrew
+brew install uv
+```
+
+```powershell
+# Windows
+winget install --id=astral-sh.uv -e
+```
+
+Then install the CLI from GitHub (same command on every platform):
 ```bash
 uv tool install --from git+https://github.com/i-net-software/webapi-cli webapi-cli
 ```
 
 From a local checkout, run `uv tool install .` in the repository root.
+
+Update to the latest GitHub version (the version number may stay the same;
+uv still fetches the newest commit):
+```bash
+uv tool upgrade webapi-cli
+```
+
+If that installs nothing new, force a reinstall:
+`uv tool install --reinstall --from git+https://github.com/i-net-software/webapi-cli webapi-cli`.
+`webapi --help` lists the available commands after the update.
+
+The login profiles are kept across updates. After an update, regenerate any
+copy of this skill file from `webapi skill` so it lists new commands.
 
 ## Quick Start
 
@@ -56,12 +83,16 @@ From a local checkout, run `uv tool install .` in the repository root.
 
 The tool names below are examples from the i-net CoWork and i-net HelpDesk Web APIs. Run `webapi discover` to see which tools your server provides.
 
-### Read data (GET endpoints)
+### Read data
 ```bash
 webapi call cowork__teams__get
-webapi call ticket__ticket__get --params '{"id":"12345"}'
-webapi call ticket__search__post --params '{"query":"login error","limit":10}'
+webapi call ticket__ticket__post --params '{"ticket":"12345"}'
+webapi call ticket__ticket__steps__post --params '{"ticket":"12345"}'
+webapi call ticket__search__post --body '{"query":"login error","limit":10}'
 ```
+
+Some read operations use POST, for example `ticket__ticket__post` returns the
+details of one ticket.
 
 ### Create/update data (POST/PUT/PATCH endpoints)
 ```bash
@@ -80,7 +111,7 @@ Writing to a ticket is visible to others: confirm the ticket, action and files w
 
 ### Raw output for piping
 ```bash
-webapi call --pretty-print ticket__search__post --params '{"query":"bug"}' | jq .
+webapi call --pretty-print ticket__search__post --body '{"query":"bug"}' | jq .
 ```
 
 ### Multiple servers
@@ -90,8 +121,19 @@ webapi login --server https://production.example.com --token ... --profile prod
 webapi profiles use prod
 webapi discover -s https://dev.example.com  # One-off server override
 webapi discover --profile dev               # One-off profile override (any command)
-webapi call ticket__ticket__get --params '{"id":"1"}' -P prod
+webapi call ticket__ticket__post --params '{"ticket":"1"}' -P prod
 ```
+
+Every command that talks to a server (`login`, `logout`, `discover`, `describe`,
+`call`, `whoami`) accepts `--profile`/`-P` to use a different stored profile
+for just that invocation, without changing the active profile set by
+`webapi profiles use`. Before a write call, check the target with `webapi whoami`.
+
+### Windows
+
+Use the `webapi` CLI on Windows as well; it needs no extra scripts. In
+PowerShell 7.3 or later the examples work as shown. In Windows PowerShell 5.1,
+escape the inner double quotes: `--params '{\"ticket\":\"1\"}'`.
 
 ## Tool Naming Convention
 
@@ -119,6 +161,9 @@ Use `webapi describe <tool>` before calling to see the exact schema.
 ## Error Handling
 
 - Run `webapi discover` first. Tool names may differ between server versions.
+  The table cuts long names; widen it with `COLUMNS=250 webapi discover`.
+- If `webapi describe` says a tool is unknown, check the exact name in
+  `discover`; many read operations end in `__post`.
 - If a call fails with HTTP 401/403, your Bearer token may have expired; run `webapi login` again
 - Use `--pretty-print` to see the full server response for debugging
 - Pipe errors to stderr for scripts: `webapi call ... 2>/dev/null`
